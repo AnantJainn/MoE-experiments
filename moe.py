@@ -1,3 +1,4 @@
+
 import os
 import math
 import argparse
@@ -22,7 +23,7 @@ from subset_select import create_subset_selector
 #                            Dataset Preparation                               #
 # ============================================================================ #
 class TextDataset(Dataset):
-    def _init_(self, data_dir, tokenizer, max_length=1024):
+    def __init__(self, data_dir, tokenizer, max_length=1024):
         self.max_length = max_length
         safe_dir_name = os.path.basename(os.path.normpath(data_dir))
         cache_file = f"local_cache_{safe_dir_name}.bin"
@@ -38,7 +39,7 @@ class TextDataset(Dataset):
             if "text" in data_to_process.column_names:
                 texts = data_to_process["text"]
             elif "instruction" in data_to_process.column_names and "output" in data_to_process.column_names:
-                texts = [f"Instruction: {row['instruction']}\\nOutput: {row['output']}" for row in data_to_process]
+                texts = [f"Instruction: {row['instruction']}\nOutput: {row['output']}" for row in data_to_process]
             else:
                 texts = [str(row) for row in data_to_process]
 
@@ -48,10 +49,10 @@ class TextDataset(Dataset):
                     self.tokens.extend(tokenizer.encode(str(text), add_special_tokens=True))
             torch.save(self.tokens, cache_file)
 
-    def _len_(self):
+    def __len__(self):
         return len(self.tokens) // self.max_length
 
-    def _getitem_(self, idx):
+    def __getitem__(self, idx):
         s = idx * self.max_length
         return torch.tensor(self.tokens[s: s + self.max_length], dtype=torch.long)
 
@@ -76,7 +77,7 @@ def _zeropower_ns(G, steps):
 
 
 class Muon(torch.optim.Optimizer):
-    def _init_(self, muon_params, lr=0.0005, momentum=0.95, nesterov=True,
+    def __init__(self, muon_params, lr=0.0005, momentum=0.95, nesterov=True,
                  ns_steps=5, adamw_params=None, adamw_lr=2e-4,
                  adamw_betas=(0.9, 0.99), adamw_eps=1e-8, adamw_wd=0.01):
         defaults = dict(lr=lr, momentum=momentum, nesterov=nesterov,
@@ -85,7 +86,7 @@ class Muon(torch.optim.Optimizer):
         params = list(muon_params)
         adamw_params = list(adamw_params) if adamw_params is not None else []
         params.extend(adamw_params)
-        super()._init_(params, defaults)
+        super().__init__(params, defaults)
         for p in muon_params:
             self.state[p]["use_muon"] = True
         for p in adamw_params:
@@ -116,7 +117,7 @@ class Muon(torch.optim.Optimizer):
                 buf.mul_(momentum).add_(g)
                 g = g.add(buf, alpha=momentum) if group["nesterov"] else buf
                 u = _zeropower_ns(g, steps=group["ns_steps"])
-                # FIX: decouple weight decay from LR scaling â€” use fixed small WD
+                # FIX: decouple weight decay from LR scaling — use fixed small WD
                 p.data.mul_(1 - 0.01 * lr)
                 p.data.add_(u, alpha=-self._lr_scale(lr, p.shape))
 
@@ -132,7 +133,7 @@ class Muon(torch.optim.Optimizer):
                 st["m1"].lerp_(g, 1 - beta1)
                 st["m2"].lerp_(g.square(), 1 - beta2)
                 g_hat = st["m1"] / (eps + st["m2"].sqrt())
-                bc = (1 - beta1 * st["step"]) / (1 - beta2 * st["step"]) ** 0.5
+                bc = (1 - beta1 ** st["step"]) / (1 - beta2 ** st["step"]) ** 0.5
                 p.data.mul_(1 - lr * adamw_wd)
                 p.data.add_(g_hat, alpha=-lr / bc)
         return loss
@@ -157,7 +158,7 @@ def save_checkpoint(epoch, global_step, model, optimizer, scheduler, args, local
             "scheduler_state_dict": scheduler.state_dict(),
             "args":                 vars(args),
         }, ckpt_path)
-        print(f"\\n[Epoch {epoch}] Checkpoint saved â†’ {ckpt_path}")
+        print(f"\n[Epoch {epoch}] Checkpoint saved → {ckpt_path}")
         if wandb.run:
             wandb.save(ckpt_path)
     dist.barrier()  # all ranks wait until rank 0 finishes writing
@@ -183,7 +184,7 @@ def load_checkpoint(args, model, optimizer, scheduler, local_rank):
 #                                 Main Loop                                    #
 # ============================================================================ #
 def main():
-    # â”€â”€ DDP init â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ── DDP init ─────────────────────────────────────────────────────────────
     dist.init_process_group(backend="nccl")
     local_rank = int(os.environ["LOCAL_RANK"])
     world_size  = dist.get_world_size()
@@ -194,7 +195,7 @@ def main():
     if local_rank != 0:
         os.environ["WANDB_MODE"] = "disabled"
 
-    # â”€â”€ Args â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ── Args ──────────────────────────────────────────────────────────────────
     parser = argparse.ArgumentParser()
     parser.add_argument("--optimizer",        type=str,   default="muon",      choices=["muon", "adamw"])
     parser.add_argument("--mode",             type=str,   default="mu-greats")
@@ -213,7 +214,7 @@ def main():
     if local_rank == 0:
         wandb.init(project=args.wandb_project, name=f"MoE-1B_{args.optimizer}_{args.mode}")
 
-    # â”€â”€ Model â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ── Model ─────────────────────────────────────────────────────────────────
     config = MixtralConfig(
         vocab_size=50257,
         hidden_size=1024,
@@ -235,7 +236,7 @@ def main():
     if local_rank == 0:
         print(f"Model: {sum(p.numel() for p in model.parameters())/1e6:.1f}M params")
 
-    # â”€â”€ Dataset â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ── Dataset ───────────────────────────────────────────────────────────────
     tokenizer = AutoTokenizer.from_pretrained("gpt2")
     full_ds   = TextDataset(args.data_dir, tokenizer, max_length=1024)
 
@@ -252,7 +253,7 @@ def main():
     eval_loader  = DataLoader(eval_ds,  batch_size=args.batch_size, sampler=eval_sampler,
                               pin_memory=True, num_workers=4)
 
-    # â”€â”€ Optimizer â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ── Optimizer ─────────────────────────────────────────────────────────────
     if args.optimizer == "muon":
         muon_p  = [p for n, p in model.named_parameters()
                    if p.ndim >= 2 and "embed_tokens" not in n and "lm_head" not in n]
@@ -268,10 +269,10 @@ def main():
         num_training_steps=len(train_loader) * args.epochs
     )
 
-    # â”€â”€ Resume from checkpoint â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ── Resume from checkpoint ────────────────────────────────────────────────
     start_epoch, global_step = load_checkpoint(args, model, optimizer, scheduler, local_rank)
 
-    # â”€â”€ Subset Selector â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ── Subset Selector ───────────────────────────────────────────────────────
     base_model = model.module
     selector = create_subset_selector(
         mode=args.mode,
@@ -283,7 +284,7 @@ def main():
         current_lr=optimizer.param_groups[0]["lr"]
     )
 
-    # â”€â”€ Training Loop â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ── Training Loop ─────────────────────────────────────────────────────────
     for epoch in range(start_epoch, args.epochs):
         model.train()
         train_sampler.set_epoch(epoch)
@@ -346,15 +347,15 @@ def main():
                     }, step=global_step)
                 model.train()
 
-        # â”€â”€ Checkpoint every N epochs â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+        # ── Checkpoint every N epochs ────────────────────────────────────────
         if (epoch + 1) % args.checkpoint_every == 0:
             save_checkpoint(epoch + 1, global_step, model, optimizer, scheduler, args, local_rank)
 
-    # â”€â”€ Save final checkpoint â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
+    # ── Save final checkpoint ─────────────────────────────────────────────────
     save_checkpoint(args.epochs, global_step, model, optimizer, scheduler, args, local_rank)
 
     dist.destroy_process_group()
 
 
-if _name_ == "_main_":
+if __name__ == "__main__":
     main()
